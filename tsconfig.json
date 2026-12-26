@@ -12,6 +12,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src/client/**/*.ts", "vite.config.ts"],
+  "include": ["src/client/**/*.ts", "src/shared/**/*.ts", "vite.config.ts"],
   "exclude": ["dist", "src/worker"]
 }

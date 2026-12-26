@@ -2,15 +2,15 @@
   "id": "/",
   "name": "واژه‌ی امروز",
   "short_name": "واژه امروز",
-  "description": "نمونه‌ی حداقلی PWA برای آزمودن اعلان‌های وب روی آیفون",
+  "description": "واژه‌نامه‌ی روزانه‌ی فارسی با مرور لایتنر و اعلان زمان‌بندی‌شده",
   "lang": "fa",
   "dir": "rtl",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f7f6f2",
-  "theme_color": "#1c4863",
+  "background_color": "#f6f3ed",
+  "theme_color": "#8c3b2b",
   "icons": [
     {
       "src": "/icon-192.png",

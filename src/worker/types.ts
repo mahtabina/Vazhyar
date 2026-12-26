@@ -4,6 +4,7 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  REVIEW_SECRET?: string;
 }
 
 export interface SubscriptionRow {
@@ -14,6 +15,20 @@ export interface SubscriptionRow {
   keys_hash: string;
   owner_token_hash: string;
   expiration_time: number | null;
+  levels_json: string;
+  per_day: number;
+  start_hour: number;
+  end_hour: number;
+  timezone: string;
+  paused: number;
+  next_send_at: number | null;
+  next_slot_key: string | null;
+  retry_count: number;
+  last_sent_at: number | null;
+  sent_count: number;
+  failed_count: number;
+  last_error: string | null;
+  onboarding_done: number;
   created_at: number;
   updated_at: number;
 }

@@ -221,3 +221,125 @@ Apple only allows Web Push for web apps launched from the Home Screen over **HTT
 8. Tap **«اعلان یک دقیقه بعد»**, then **swipe up to close the app completely** (and lock the screen if desired).
 9. Wait up to ~2 minutes (1 minute delay + the next `* * * * *` cron tick) and confirm the notification arrives while the app is closed.
 10. Tap the notification and verify it opens the app.
+
+---
+
+## Phase 1: Vocabulary Content, Ganjoor Verses & Review
+
+### New files
+
+- `migrations/0002_words.sql` — creates the `words` table (`draft` / `approved`, levels `1 روان‌گو`, `2 سخنور`, `3 ادیب`).
+- `migrations/0003_seed_words.sql` — idempotent `INSERT OR IGNORE` seed for **60 draft words** (20 per level), generated from `data/words.seed.json`.
+- `data/words.seed.json` — canonical seed content with original modern Persian meanings. **47 words** include exact paired couplets fetched from [`api.ganjoor.net`](https://api.ganjoor.net) with `https://ganjoor.net/...` links and poet attribution; **13 words** have `verse: null`.
+- `scripts/fetch-ganjoor-verses.mjs` — fetches exact `<div class="b">` (`m1`/`m2`) couplets from `api.ganjoor.net` and regenerates `migrations/0003_seed_words.sql`. Never writes verses from memory.
+- `review.html` + `src/client/review.ts` + `src/client/review.css` — secret-protected Persian RTL review UI at `/review`.
+- `scripts/review-word.mjs` — CLI helper to list, approve, or revert words against `/api/review/*`.
+- `src/worker/words.ts` + `src/shared/words.ts` — approved-only `GET /api/words` endpoint and secret-protected `/api/review/*` API.
+- `tests/words.test.ts` — automated tests for seed integrity, validation, authorization, and push endpoint preservation.
+
+### Ganjoor Attribution
+
+All poetic couplets in `data/words.seed.json` and `migrations/0003_seed_words.sql` are retrieved directly from **[Ganjoor (گنجور)](https://ganjoor.net)** via `https://api.ganjoor.net`. Each stored verse keeps the exact original text, poet credit, and source `https://ganjoor.net/...` link.
+
+### Commands for Phase 1
+
+1. Apply the new D1 migrations (always back up remote D1 first with `wrangler d1 export`):
+
+```bash
+# Local
+npx wrangler d1 migrations apply word-push-db --local
+
+# Production (after backup)
+npx wrangler d1 export word-push-db --remote --output backup-before-phase1.sql
+npx wrangler d1 migrations apply word-push-db --remote
+```
+
+2. Set `REVIEW_SECRET` (never commit it):
+
+```bash
+# Local: add REVIEW_SECRET="..." to .dev.vars
+# Production:
+npx wrangler secret put REVIEW_SECRET
+```
+
+3. Re-fetch only missing verses from Ganjoor (optional):
+
+```bash
+node scripts/fetch-ganjoor-verses.mjs --only-missing
+```
+
+4. Run tests and typechecks:
+
+```bash
+npm test
+npm run lint
+npm run lint:worker
+npm run build
+```
+
+5. Review & approve words:
+   - Open `https://<your-worker-url>/review` (or `http://127.0.0.1:8787/review` locally), enter `REVIEW_SECRET`, edit fields or verses, and click **«ذخیره و تأیید»** or **«تأیید واژه»**.
+   - Or use the CLI:
+
+```bash
+REVIEW_SECRET="your-secret" BASE_URL="http://127.0.0.1:8787" node scripts/review-word.mjs list
+REVIEW_SECRET="your-secret" BASE_URL="http://127.0.0.1:8787" node scripts/review-word.mjs approve w01-azarm
+REVIEW_SECRET="your-secret" BASE_URL="http://127.0.0.1:8787" node scripts/review-word.mjs draft w01-azarm
+```
+
+6. Verify production serves **only** approved words:
+
+```bash
+curl https://<your-worker-url>/api/words
+```
+
+Draft words are never returned by `GET /api/words`.
+
+---
+
+## Phase 2 & Phase 3: Editorial Persian App & Reliable Delivery
+
+### What was added
+
+- **Front end (Phase 2)** — calm, typography-led, warm neutral RTL interface with **self-hosted Vazirmatn** (`public/fonts/Vazirmatn-*.woff2`), dark/light mode, safe areas, zero gradients/glassmorphism/card-grids/emojis:
+  - Short 4-step **onboarding**: install guide (iOS Add to Home Screen when not standalone), level selection, schedule, and permission **only on tap**.
+  - **Today (`امروز`)**: word as hero with diacritics, meaning, `به‌جای`, examples, synonyms, usage note, Ganjoor verse + attribution link, save/bookmark, add to Leitner, and exact-word deep link (`/?word=<id>`).
+  - **Archive (`بایگانی`)**: instant offline search + saved filter.
+  - **Review (`مرور`)**: 5-box Leitner spaced repetition (1, 2, 4, 8, 16 days), stored locally and fully offline.
+  - **Settings (`تنظیمات`)**: levels (1–3), 1–10 notifications/day, start/end hour (supports windows crossing midnight), timezone, delivery counts/last error, test notification, pause/resume, and **delete my data**.
+  - **Offline support**: `public/sw.js` precaches the app shell and self-hosted fonts; received words, bookmarks, and Leitner progress persist in `localStorage`.
+- **Reliable notifications (Phase 3)**:
+  - `migrations/0004_scheduler_and_settings.sql` adds schedule columns, indexed `next_send_at`, `sent_words`, `delivery_log` with `UNIQUE (subscription_id, slot_key)`, and `rate_limits`.
+  - `src/shared/schedule.ts` computes UTC `next_send_at` from local timezone & window (spreading sends evenly, handling midnight-crossing windows and DST transitions).
+  - `src/worker/scheduler.ts` processes due rows in batches of `25` (respecting Workers limits), atomically claims slots before sending, drops slots > 2 hours late, retries `429`/`5xx` with exponential backoff honoring `Retry-After`, deletes `404`/`410` subscriptions, avoids repeating words until the selected level pool is exhausted, sets `TTL`/`Urgency`, and logs sent/failed counts & last error.
+  - `src/worker/device.ts` adds `GET /api/device`, `PATCH /api/device/settings` (reschedules immediately), `POST /api/device/verify` (called on every app open), and `DELETE /api/device` (delete my data).
+  - `src/worker/security.ts` adds D1-backed fixed-window rate limiting with SHA-256 hashed identities.
+
+### Apply Phase 3 migration
+
+```bash
+# Local
+npx wrangler d1 migrations apply word-push-db --local
+
+# Production (back up first!)
+npx wrangler d1 export word-push-db --remote --output backup-before-phase3.sql
+npx wrangler d1 migrations apply word-push-db --remote
+```
+
+### Deploy & verify
+
+```bash
+npm test
+npm run lint
+npm run lint:worker
+npm run build
+npx wrangler deploy
+```
+
+Trigger the cron locally with:
+
+```bash
+curl "http://127.0.0.1:8787/__scheduled?cron=*+*+*+*+*"
+```
+
+

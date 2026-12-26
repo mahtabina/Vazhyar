@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>بازبینی واژه‌ها — واژه‌ی امروز</title>
+    <meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="stylesheet" href="/src/client/styles.css" />
+    <link rel="stylesheet" href="/src/client/review.css" />
+  </head>
+  <body>
+    <main class="review-shell">
+      <header class="review-header">
+        <div class="brand-row">
+          <img class="brand-icon" src="/icon-192.png" width="36" height="36" alt="نشان واژه‌ی امروز" />
+          <div class="brand-text">
+            <h1 class="app-title">بازبینی و تأیید واژه‌ها</h1>
+            <p class="app-subtitle">فقط واژه‌های تأییدشده در نسخه عمومی نمایش داده می‌شوند</p>
+          </div>
+        </div>
+        <button id="btn-logout" type="button" class="btn btn-secondary btn-compact" hidden>
+          خروج
+        </button>
+      </header>
+
+      <section id="auth-panel" class="panel" aria-labelledby="auth-title">
+        <h2 id="auth-title" class="panel-title">ورود با رمز بازبینی</h2>
+        <p class="panel-lead">
+          مقدار <code>REVIEW_SECRET</code> را وارد کنید تا فهرست کامل واژه‌ها برای ویرایش و تأیید باز شود.
+        </p>
+        <form id="login-form" class="login-form">
+          <label class="field-label" for="secret-input">رمز بازبینی</label>
+          <input
+            id="secret-input"
+            class="field-input"
+            type="password"
+            autocomplete="current-password"
+            placeholder="رمز تنظیم‌شده روی سرور"
+            required
+          />
+          <button id="btn-login" type="submit" class="btn btn-primary">ورود به صفحه‌ی بازبینی</button>
+        </form>
+      </section>
+
+      <p id="review-feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+
+      <section id="workspace" class="workspace" hidden>
+        <div class="toolbar">
+          <div id="counts-line" class="counts-line" aria-live="polite"></div>
+          <div class="filters">
+            <div class="segmented" role="group" aria-label="فیلتر وضعیت">
+              <button type="button" class="seg-btn" data-status="all" aria-pressed="true">همه</button>
+              <button type="button" class="seg-btn" data-status="draft" aria-pressed="false">پیش‌نویس</button>
+              <button type="button" class="seg-btn" data-status="approved" aria-pressed="false">تأییدشده</button>
+            </div>
+            <label class="sr-only" for="level-filter">فیلتر سطح</label>
+            <select id="level-filter" class="field-select">
+              <option value="all">همه‌ی سطح‌ها</option>
+              <option value="1">سطح ۱ — روان‌گو</option>
+              <option value="2">سطح ۲ — سخنور</option>
+              <option value="3">سطح ۳ — ادیب</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="split-layout">
+          <section class="list-pane" aria-label="فهرست واژه‌ها">
+            <ul id="word-list" class="word-list"></ul>
+          </section>
+
+          <section id="editor-pane" class="editor-pane panel" aria-label="ویرایشگر واژه">
+            <p id="editor-empty" class="panel-lead">یک واژه از فهرست انتخاب کنید تا جزئیات آن را ببینید و ویرایش کنید.</p>
+
+            <form id="editor-form" class="editor-form" hidden>
+              <div class="editor-top">
+                <div>
+                  <p id="editor-meta" class="word-meta"></p>
+                  <h2 id="editor-heading" class="panel-title"></h2>
+                </div>
+                <div class="editor-quick-actions">
+                  <button id="btn-toggle-status" type="button" class="btn btn-secondary btn-compact">
+                    تأیید واژه
+                  </button>
+                </div>
+              </div>
+
+              <div class="field-grid">
+                <div class="field">
+                  <label class="field-label" for="f-word">واژه</label>
+                  <input id="f-word" class="field-input" type="text" required maxlength="60" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="f-diacritics">با حرکت‌گذاری</label>
+                  <input id="f-diacritics" class="field-input" type="text" required maxlength="80" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="f-level">سطح</label>
+                  <select id="f-level" class="field-select">
+                    <option value="1">۱ — روان‌گو</option>
+                    <option value="2">۲ — سخنور</option>
+                    <option value="3">۳ — ادیب</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="f-status">وضعیت</label>
+                  <select id="f-status" class="field-select">
+                    <option value="draft">پیش‌نویس (draft)</option>
+                    <option value="approved">تأییدشده (approved)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="f-meaning">معنی (فارسی ساده و امروزی)</label>
+                <textarea id="f-meaning" class="field-textarea" rows="2" required maxlength="400"></textarea>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="f-instead-of">به‌جای (عبارت روزمره)</label>
+                <input id="f-instead-of" class="field-input" type="text" required maxlength="200" />
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="f-ex1">مثال اول</label>
+                <textarea id="f-ex1" class="field-textarea" rows="2" required maxlength="400"></textarea>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="f-ex2">مثال دوم</label>
+                <textarea id="f-ex2" class="field-textarea" rows="2" required maxlength="400"></textarea>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="f-synonyms">هم‌معنی‌ها (با ویرگول فارسی «،» یا «,» جدا کنید)</label>
+                <input id="f-synonyms" class="field-input" type="text" />
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="f-usage-note">یادداشت کاربرد</label>
+                <textarea id="f-usage-note" class="field-textarea" rows="2" maxlength="500"></textarea>
+              </div>
+
+              <fieldset class="verse-fieldset">
+                <legend class="field-label">شاهد شعری (منبع: گنجور — ganjoor.net)</legend>
+                <div class="field">
+                  <label class="field-label" for="f-verse-text">متن دقیق بیت (دو مصرع در دو خط)</label>
+                  <textarea id="f-verse-text" class="field-textarea" rows="2" maxlength="600" placeholder="خالی بگذارید تا null ذخیره شود"></textarea>
+                </div>
+                <div class="field-grid">
+                  <div class="field">
+                    <label class="field-label" for="f-verse-poet">نام شاعر</label>
+                    <input id="f-verse-poet" class="field-input" type="text" maxlength="100" />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="f-verse-url">لینک گنجور</label>
+                    <input id="f-verse-url" class="field-input" type="url" dir="ltr" placeholder="https://ganjoor.net/..." />
+                  </div>
+                </div>
+                <div class="verse-footer">
+                  <a id="verse-link-preview" class="verse-link" target="_blank" rel="noopener noreferrer" hidden>
+                    مشاهده در گنجور (ganjoor.net)
+                  </a>
+                  <button id="btn-clear-verse" type="button" class="btn btn-secondary btn-compact">
+                    حذف بیت (null)
+                  </button>
+                </div>
+              </fieldset>
+
+              <div class="editor-submit-row">
+                <button id="btn-save" type="submit" class="btn btn-primary">ذخیره‌ی تغییرات</button>
+                <button id="btn-save-approve" type="button" class="btn btn-secondary">ذخیره و تأیید</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/client/review.ts"></script>
+  </body>
+</html>

@@ -11,5 +11,5 @@
     "moduleDetection": "force",
     "noEmit": true
   },
-  "include": ["src/worker/**/*.ts"]
+  "include": ["src/worker/**/*.ts", "src/shared/**/*.ts"]
 }

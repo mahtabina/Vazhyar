@@ -1,4 +1,13 @@
+import { DEFAULT_SCHEDULE_SETTINGS, computeNextSendSlot } from '../shared/schedule';
+import {
+  handleDeleteDevice,
+  handleGetDevice,
+  handleUpdateDeviceSettings,
+  handleVerifyDevice,
+} from './device';
 import { SAMPLE_NOTIFICATION, readVapidKeys, sendWebPush } from './push';
+import { processDueScheduledWords } from './scheduler';
+import { checkRateLimit, getClientIpKey, rateLimitResponse } from './security';
 import type { DueNotificationRow, Env, SubscriptionRow } from './types';
 import {
   buildSessionCookieHeader,
@@ -12,9 +21,18 @@ import {
   sha256Hex,
   validateSubscriptionInput,
 } from './validation';
+import {
+  handlePublicGetWordById,
+  handlePublicGetWords,
+  handleReviewListWords,
+  handleReviewLogin,
+  handleReviewLogout,
+  handleReviewSetStatus,
+  handleReviewUpdateWord,
+} from './words';
 
 const ONE_MINUTE_MS = 60_000;
-const CRON_BATCH_LIMIT = 50;
+const CRON_BATCH_LIMIT = 25;
 
 function jsonResponse(
   body: Record<string, unknown>,
@@ -41,9 +59,7 @@ async function getCallerSubscription(
   if (!token) return null;
 
   const tokenHash = await sha256Hex(token);
-  return env.DB.prepare(
-    'SELECT id, endpoint, p256dh, auth, keys_hash, owner_token_hash, expiration_time, created_at, updated_at FROM subscriptions WHERE owner_token_hash = ?',
-  )
+  return env.DB.prepare('SELECT * FROM subscriptions WHERE owner_token_hash = ?')
     .bind(tokenHash)
     .first<SubscriptionRow>();
 }
@@ -89,6 +105,9 @@ async function handleSubscribe(request: Request, url: URL, env: Env): Promise<Re
     return jsonResponse({ ok: false, error: 'درخواست نامعتبر (Origin).' }, 403);
   }
 
+  const rl = await checkRateLimit(env, 'subscribe', getClientIpKey(request), 20, 60_000);
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
+
   let parsedBody: unknown;
   try {
     parsedBody = await readJsonBody(request);
@@ -108,12 +127,16 @@ async function handleSubscribe(request: Request, url: URL, env: Env): Promise<Re
   const existingTokenHash = existingToken ? await sha256Hex(existingToken) : null;
 
   const existingByEndpoint = await env.DB.prepare(
-    'SELECT id, endpoint, keys_hash, owner_token_hash FROM subscriptions WHERE endpoint = ?',
+    'SELECT id, endpoint, keys_hash, owner_token_hash, next_send_at, next_slot_key FROM subscriptions WHERE endpoint = ?',
   )
     .bind(input.endpoint)
-    .first<Pick<SubscriptionRow, 'id' | 'endpoint' | 'keys_hash' | 'owner_token_hash'>>();
+    .first<
+      Pick<
+        SubscriptionRow,
+        'id' | 'endpoint' | 'keys_hash' | 'owner_token_hash' | 'next_send_at' | 'next_slot_key'
+      >
+    >();
 
-  // Issue a fresh random token unless the caller already owns this exact subscription row.
   let sessionToken: string;
   let ownerTokenHash: string;
 
@@ -121,7 +144,6 @@ async function handleSubscribe(request: Request, url: URL, env: Env): Promise<Re
     const ownsByCookie =
       existingTokenHash !== null &&
       constantTimeEqual(existingByEndpoint.owner_token_hash, existingTokenHash);
-    // Knowing only the endpoint is not enough; matching p256dh + auth proves browser ownership.
     const ownsByKeys = constantTimeEqual(existingByEndpoint.keys_hash, keysHash);
 
     if (!ownsByCookie && !ownsByKeys) {
@@ -136,9 +158,21 @@ async function handleSubscribe(request: Request, url: URL, env: Env): Promise<Re
       ownerTokenHash = await sha256Hex(sessionToken);
     }
 
+    const fallbackSlot =
+      existingByEndpoint.next_send_at === null
+        ? computeNextSendSlot(now, DEFAULT_SCHEDULE_SETTINGS)
+        : null;
+
     await env.DB.prepare(
       `UPDATE subscriptions
-       SET p256dh = ?, auth = ?, keys_hash = ?, owner_token_hash = ?, expiration_time = ?, updated_at = ?
+       SET p256dh = ?,
+           auth = ?,
+           keys_hash = ?,
+           owner_token_hash = ?,
+           expiration_time = ?,
+           next_send_at = COALESCE(next_send_at, ?),
+           next_slot_key = COALESCE(next_slot_key, ?),
+           updated_at = ?
        WHERE id = ?`,
     )
       .bind(
@@ -147,12 +181,13 @@ async function handleSubscribe(request: Request, url: URL, env: Env): Promise<Re
         keysHash,
         ownerTokenHash,
         input.expirationTime,
+        fallbackSlot?.nextSendAt ?? null,
+        fallbackSlot?.slotKey ?? null,
         now,
         existingByEndpoint.id,
       )
       .run();
   } else {
-    // If this browser session already had an old subscription, replace its ownership binding.
     if (existingTokenHash) {
       await env.DB.prepare('DELETE FROM subscriptions WHERE owner_token_hash = ?')
         .bind(existingTokenHash)
@@ -162,10 +197,13 @@ async function handleSubscribe(request: Request, url: URL, env: Env): Promise<Re
     sessionToken = generateRandomToken();
     ownerTokenHash = await sha256Hex(sessionToken);
     const id = crypto.randomUUID();
+    const initialSlot = computeNextSendSlot(now, DEFAULT_SCHEDULE_SETTINGS);
 
     await env.DB.prepare(
-      `INSERT INTO subscriptions (id, endpoint, p256dh, auth, keys_hash, owner_token_hash, expiration_time, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO subscriptions (
+         id, endpoint, p256dh, auth, keys_hash, owner_token_hash, expiration_time,
+         next_send_at, next_slot_key, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         id,
@@ -175,6 +213,8 @@ async function handleSubscribe(request: Request, url: URL, env: Env): Promise<Re
         keysHash,
         ownerTokenHash,
         input.expirationTime,
+        initialSlot?.nextSendAt ?? null,
+        initialSlot?.slotKey ?? null,
         now,
         now,
       )
@@ -205,6 +245,9 @@ async function handleTest(request: Request, url: URL, env: Env): Promise<Respons
     );
   }
 
+  const rl = await checkRateLimit(env, 'push_test', sub.owner_token_hash, 6, 60_000);
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
+
   const ownsTarget = await checkBodyEndpointOwnership(request, sub.endpoint);
   if (!ownsTarget) {
     return jsonResponse(
@@ -222,6 +265,7 @@ async function handleTest(request: Request, url: URL, env: Env): Promise<Respons
       },
       SAMPLE_NOTIFICATION,
       env,
+      { ttl: 600, urgency: 'high' },
     );
 
     if (result.expired) {
@@ -234,11 +278,23 @@ async function handleTest(request: Request, url: URL, env: Env): Promise<Respons
     }
 
     if (!result.ok) {
+      await env.DB.prepare(
+        'UPDATE subscriptions SET failed_count = failed_count + 1, last_error = ?, updated_at = ? WHERE id = ?',
+      )
+        .bind(result.error ?? `HTTP ${result.status}`, Date.now(), sub.id)
+        .run();
       return jsonResponse(
         { ok: false, status: result.status, error: result.error ?? 'ارسال اعلان ناموفق بود.' },
         502,
       );
     }
+
+    const now = Date.now();
+    await env.DB.prepare(
+      'UPDATE subscriptions SET sent_count = sent_count + 1, last_sent_at = ?, last_error = NULL, updated_at = ? WHERE id = ?',
+    )
+      .bind(now, now, sub.id)
+      .run();
 
     return jsonResponse({ ok: true, status: result.status });
   } catch (err) {
@@ -259,6 +315,9 @@ async function handleSchedule(request: Request, url: URL, env: Env): Promise<Res
       404,
     );
   }
+
+  const rl = await checkRateLimit(env, 'push_schedule', sub.owner_token_hash, 6, 60_000);
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
 
   const ownsTarget = await checkBodyEndpointOwnership(request, sub.endpoint);
   if (!ownsTarget) {
@@ -291,9 +350,9 @@ async function handleSchedule(request: Request, url: URL, env: Env): Promise<Res
   return jsonResponse({ ok: true, id, sendAt }, 201);
 }
 
-async function processDueNotifications(env: Env): Promise<void> {
+// Legacy prototype one-off scheduled table handler (preserved so /api/schedule continues working).
+async function processDueOneOffNotifications(env: Env): Promise<void> {
   if (!readVapidKeys(env)) {
-    console.warn('Skipping scheduled push run: VAPID keys are not configured.');
     return;
   }
 
@@ -320,7 +379,6 @@ async function processDueNotifications(env: Env): Promise<void> {
     .all<DueNotificationRow>();
 
   for (const row of results) {
-    // Atomic claim prevents duplicate sends if two cron ticks overlap.
     const claim = await env.DB.prepare(
       "UPDATE scheduled_notifications SET status = 'sending', updated_at = ? WHERE id = ? AND status = 'pending'",
     )
@@ -340,6 +398,7 @@ async function processDueNotifications(env: Env): Promise<void> {
         },
         { title: row.title, body: row.body, url: row.url },
         env,
+        { ttl: 600, urgency: 'high' },
       );
 
       if (result.ok) {
@@ -375,7 +434,14 @@ async function processDueNotifications(env: Env): Promise<void> {
 }
 
 async function serveAssetWithHeaders(request: Request, url: URL, env: Env): Promise<Response> {
-  const response = await env.ASSETS.fetch(request);
+  const assetUrl = new URL(url.href);
+  if (url.pathname === '/review' || url.pathname === '/review/') {
+    assetUrl.pathname = '/review.html';
+  }
+  const assetRequest =
+    assetUrl.pathname === url.pathname ? request : new Request(assetUrl.toString(), request);
+
+  const response = await env.ASSETS.fetch(assetRequest);
   const headers = new Headers(response.headers);
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -386,6 +452,15 @@ async function serveAssetWithHeaders(request: Request, url: URL, env: Env): Prom
   } else if (url.pathname === '/manifest.webmanifest') {
     headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
     headers.set('Cache-Control', 'no-cache');
+  } else if (url.pathname.startsWith('/fonts/')) {
+    headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  } else if (
+    url.pathname === '/review' ||
+    url.pathname === '/review/' ||
+    url.pathname === '/review.html'
+  ) {
+    headers.set('Cache-Control', 'no-store');
+    headers.set('X-Robots-Tag', 'noindex, nofollow');
   }
 
   return new Response(response.body, {
@@ -399,6 +474,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+    // Web Push core endpoints (preserved from prototype)
     if (url.pathname === '/api/vapid-public-key' && request.method === 'GET') {
       return handleGetVapidPublicKey(env);
     }
@@ -411,6 +487,52 @@ export default {
     if (url.pathname === '/api/schedule' && request.method === 'POST') {
       return handleSchedule(request, url, env);
     }
+
+    // Phase 3: Per-device settings, verify-on-open, sync & delete my data
+    if (url.pathname === '/api/device' && request.method === 'GET') {
+      return handleGetDevice(request, url, env);
+    }
+    if (url.pathname === '/api/device' && request.method === 'DELETE') {
+      return handleDeleteDevice(request, url, env);
+    }
+    if (
+      url.pathname === '/api/device/settings' &&
+      (request.method === 'PATCH' || request.method === 'PUT')
+    ) {
+      return handleUpdateDeviceSettings(request, url, env);
+    }
+    if (url.pathname === '/api/device/verify' && request.method === 'POST') {
+      return handleVerifyDevice(request, url, env);
+    }
+
+    // Phase 1: Public approved-only words endpoints
+    if (url.pathname === '/api/words' && request.method === 'GET') {
+      return handlePublicGetWords(url, env);
+    }
+    const publicWordMatch = url.pathname.match(/^\/api\/words\/([^/]+)$/);
+    if (publicWordMatch && request.method === 'GET') {
+      return handlePublicGetWordById(decodeURIComponent(publicWordMatch[1]), env);
+    }
+
+    // Phase 1: Secret-protected review endpoints
+    if (url.pathname === '/api/review/login' && request.method === 'POST') {
+      return handleReviewLogin(request, url, env);
+    }
+    if (url.pathname === '/api/review/logout' && request.method === 'POST') {
+      return handleReviewLogout(request, url);
+    }
+    if (url.pathname === '/api/review/words' && request.method === 'GET') {
+      return handleReviewListWords(request, url, env);
+    }
+    const reviewStatusMatch = url.pathname.match(/^\/api\/review\/words\/([^/]+)\/status$/);
+    if (reviewStatusMatch && request.method === 'POST') {
+      return handleReviewSetStatus(request, url, env, decodeURIComponent(reviewStatusMatch[1]));
+    }
+    const reviewWordMatch = url.pathname.match(/^\/api\/review\/words\/([^/]+)$/);
+    if (reviewWordMatch && (request.method === 'PATCH' || request.method === 'PUT')) {
+      return handleReviewUpdateWord(request, url, env, decodeURIComponent(reviewWordMatch[1]));
+    }
+
     if (url.pathname.startsWith('/api/')) {
       return jsonResponse({ ok: false, error: 'مسیر یا متد پشتیبانی نمی‌شود.' }, 404);
     }
@@ -419,6 +541,8 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(processDueNotifications(env));
+    ctx.waitUntil(
+      Promise.allSettled([processDueOneOffNotifications(env), processDueScheduledWords(env)]),
+    );
   },
 };

@@ -1,6 +1,6 @@
 import type { ValidatedSubscriptionInput } from './types';
 
-const MAX_JSON_BYTES = 4096;
+const MAX_JSON_BYTES = 8192;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const SESSION_COOKIE_HTTPS = '__Host-push_session';
 const SESSION_COOKIE_LOCAL = 'push_session';
