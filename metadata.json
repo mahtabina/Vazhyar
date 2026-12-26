@@ -1,0 +1,6 @@
+{
+  "name": "واژه‌ی امروز — نمونه Web Push",
+  "description": "نمونه‌ی حداقلی PWA برای آزمودن اعلان‌های وب (Web Push) روی آیفون با Cloudflare Workers و D1",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

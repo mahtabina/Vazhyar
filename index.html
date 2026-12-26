@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>واژه‌ی امروز — آزمون اعلان وب</title>
+    <meta name="description" content="نمونه‌ی حداقلی PWA برای آزمودن اعلان‌های وب (Web Push) روی آیفون با Cloudflare Workers و D1" />
+    <meta property="og:title" content="واژه‌ی امروز — آزمون اعلان وب" />
+    <meta property="og:description" content="نمونه‌ی حداقلی PWA برای آزمودن اعلان‌های وب (Web Push) روی آیفون با Cloudflare Workers و D1" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="واژه امروز" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="stylesheet" href="/src/client/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <div class="brand-row">
+          <img class="brand-icon" src="/icon-192.png" width="40" height="40" alt="نشان واژه‌ی امروز" />
+          <div class="brand-text">
+            <h1 class="app-title">واژه‌ی امروز</h1>
+            <p class="app-subtitle">آزمون اعلان وب روی آیفون</p>
+          </div>
+        </div>
+      </header>
+
+      <section class="word-card" aria-label="نمونه‌ی اعلان">
+        <p class="word-kicker">نمونه‌ی پیام یادآوری</p>
+        <p class="word-term">آزرم</p>
+        <p class="word-meaning">شرم و حیا</p>
+      </section>
+
+      <section id="ios-install-guide" class="panel" aria-labelledby="ios-guide-title" hidden>
+        <h2 id="ios-guide-title" class="panel-title">نصب روی صفحه‌ی اصلی آیفون</h2>
+        <p class="panel-lead">
+          برای دریافت اعلان روی آیفون (iOS 16.4 به بعد)، ابتدا برنامه را از طریق Safari به صفحه‌ی اصلی اضافه کنید و از همان‌جا باز کنید:
+        </p>
+        <ol class="steps">
+          <li class="step">
+            <span class="step-num" aria-hidden="true">۱</span>
+            <span class="step-text">
+              دکمه‌ی اشتراک‌گذاری (<strong>Share</strong>) را در نوار Safari لمس کنید.
+            </span>
+            <svg class="step-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12" />
+              <path d="M8 7l4-4 4 4" />
+              <path d="M6 12v7a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-7" />
+            </svg>
+          </li>
+          <li class="step">
+            <span class="step-num" aria-hidden="true">۲</span>
+            <span class="step-text">
+              به پایین بروید و گزینه‌ی <strong>Add to Home Screen</strong> را بزنید.
+            </span>
+            <svg class="step-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="4" width="16" height="16" rx="3" />
+              <path d="M12 8v8" />
+              <path d="M8 12h8" />
+            </svg>
+          </li>
+          <li class="step">
+            <span class="step-num" aria-hidden="true">۳</span>
+            <span class="step-text">
+              آیکون «واژه امروز» را از صفحه‌ی اصلی باز کنید تا دکمه‌ی فعال‌سازی نمایش داده شود.
+            </span>
+          </li>
+        </ol>
+      </section>
+
+      <section id="actions-section" class="actions" aria-label="کنترل‌های اعلان">
+        <button id="btn-enable" type="button" class="btn btn-primary">
+          روشن کردن یادآوری‌ها
+        </button>
+        <div class="actions-row">
+          <button id="btn-test" type="button" class="btn btn-secondary" disabled>
+            اعلان آزمایشی
+          </button>
+          <button id="btn-schedule" type="button" class="btn btn-secondary" disabled>
+            اعلان یک دقیقه بعد
+          </button>
+        </div>
+      </section>
+
+      <p id="feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+
+      <section class="status-section" aria-labelledby="status-title">
+        <h2 id="status-title" class="status-heading">وضعیت فنی</h2>
+        <dl class="status-list">
+          <div class="status-row">
+            <dt class="status-label">standalone</dt>
+            <dd id="status-standalone" class="status-value">—</dd>
+          </div>
+          <div class="status-row">
+            <dt class="status-label">permission</dt>
+            <dd id="status-permission" class="status-value">—</dd>
+          </div>
+          <div class="status-row">
+            <dt class="status-label">subscription</dt>
+            <dd id="status-subscription" class="status-value">—</dd>
+          </div>
+          <div class="status-row status-row-error">
+            <dt class="status-label">last error</dt>
+            <dd id="status-error" class="status-value">ندارد</dd>
+          </div>
+        </dl>
+      </section>
+    </main>
+
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>
